@@ -1,6 +1,11 @@
 # Rebuild the download page whenever a release appears, changes or goes away.
 # Releases are created by each plugin's own (private) build workflow when a
 # v<version> tag is pushed there; this repository holds binaries only.
+#
+# A release event runs on the release's tag (e.g. loom-v0.9.2), and the
+# github-pages environment only accepts deploys from main. So a release event
+# does not deploy itself: it re-dispatches this workflow on main, which lists
+# every release and redeploys the whole page.
 name: Download page
 
 on:
@@ -12,18 +17,29 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  # Only page deploys share a group; the tiny release relays never cancel one.
+  group: ${{ github.event_name == 'release' && format('relay-{0}', github.run_id) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
+  relay:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Rebuild the page from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "${{ github.repository }}" --ref main
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: List releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,9 +49,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
   deploy:
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
