@@ -6,14 +6,22 @@
 Each plugin's CI publishes a release tagged <slug>-v<version> whose assets are
 <Name>-<version>-<platform>.zip (and .tar.gz). This page lists the newest
 release of every plugin, one row per platform, and links older versions.
+It also builds deploy/, a page that installs a plugin straight onto a MOD unit
+from the browser. For that it copies the newest MOD archives into the site
+(release downloads carry no CORS headers, so the page cannot fetch them from
+GitHub) and pulls each plugin's face screenshot out of its archive.
 No third-party imports.
 """
 import html
 import json
 import os
+import posixpath
 import re
 import shutil
+import struct
 import sys
+import tarfile
+import urllib.request
 
 PLUGINS = [
     ("mirabilis", "Mirabilis", "Bloom reverb",
@@ -40,6 +48,8 @@ PLATFORMS = [  # (asset platform, label, note)
     ("zynthian-linux-arm64", "Zynthian / Linux ARM64", ""),
 ]
 
+MOD_UNITS = ["moddwarf", "modduox", "modduo"]  # also the order tried for the face screenshot
+
 ASSET = re.compile(r"^(?P<name>.+?)-(?P<ver>\d+\.\d+\.\d+)-(?P<plat>.+?)\.(?P<ext>zip|tar\.gz)$")
 
 
@@ -61,6 +71,7 @@ def main(src, out):
     windows_note = {"mirabilis", "filigree", "loom"}  # one Windows build serves desktop hosts and MOD Desktop
 
     cards = []
+    latest = []
     for slug, name, kind, blurb in PLUGINS:
         rel = sorted(by_slug.get(slug, []), key=lambda x: vkey(x[0]), reverse=True)
         if not rel:
@@ -83,6 +94,7 @@ def main(src, out):
                 for e in ("zip", "tar.gz") if e in f)
             note_html = f' <span class="note">{note}</span>' if note else ""
             rows.append(f"<tr><th scope=\"row\">{label}{note_html}</th><td>{links}</td></tr>")
+        latest.append((slug, name, kind, ver, files))
         older = ", ".join(f'<a href="{html.escape(o["html_url"])}">{v}</a>' for v, o in rel[1:8])
         older_html = f'<p class="older">Earlier: {older}</p>' if older else ""
         date = r.get("published_at", "")[:10]
@@ -104,6 +116,66 @@ def main(src, out):
     for f in os.listdir(fonts):
         shutil.copy(os.path.join(fonts, f), os.path.join(out, "fonts", f))
     print(f"wrote {out}/index.html with {len(cards)} plugins")
+    build_deploy(latest, out)
+
+
+def download(url, dest):
+    req = urllib.request.Request(url, headers={"User-Agent": "lv2-plugins-site-build"})
+    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as fh:
+        shutil.copyfileobj(r, fh)
+
+
+def face_from_tar(path):
+    """The bundle's modgui screenshot, read by member name (nothing is extracted)."""
+    with tarfile.open(path, "r:gz") as t:
+        names = t.getnames()
+        shot = None
+        for n in names:
+            if n.endswith(".ttl"):
+                text = t.extractfile(n).read().decode("utf-8", "replace")
+                m = re.search(r"modgui:screenshot\s*<([^>]+)>", text)
+                if m:
+                    shot = posixpath.normpath(posixpath.join(posixpath.dirname(n), m.group(1)))
+                    break
+        if shot not in names:
+            shot = next((n for n in names if re.search(r"/modgui/screenshot[^/]*\.png$", n)), None)
+        return t.extractfile(shot).read() if shot else None
+
+
+def png_size(data):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack(">II", data[16:24])
+    return 340, 600
+
+
+def build_deploy(latest, out):
+    root = os.path.join(out, "deploy")
+    for d in ("pkg", "img"):
+        os.makedirs(os.path.join(root, d), exist_ok=True)
+    plugins = []
+    for slug, name, kind, ver, files in latest:
+        pkgs = {}
+        for unit in MOD_UNITS:
+            a = files.get(unit, {}).get("tar.gz")
+            if a:
+                download(a["browser_download_url"], os.path.join(root, "pkg", a["name"]))
+                pkgs[unit] = {"file": a["name"], "size": a["size"]}
+        if not pkgs:
+            continue
+        entry = {"slug": slug, "name": name, "kind": kind, "ver": ver, "pkgs": pkgs}
+        for unit in MOD_UNITS:
+            face = unit in pkgs and face_from_tar(os.path.join(root, "pkg", pkgs[unit]["file"]))
+            if face:
+                open(os.path.join(root, "img", f"{slug}.png"), "wb").write(face)
+                entry["img"] = f"img/{slug}.png"
+                entry["w"], entry["h"] = png_size(face)
+                break
+        plugins.append(entry)
+    tpl = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "deploy.html")
+    manifest = json.dumps({"plugins": plugins}, separators=(",", ":")).replace("</", "<\\/")
+    page = open(tpl, encoding="utf-8").read().replace("@MANIFEST@", manifest)
+    open(os.path.join(root, "index.html"), "w", encoding="utf-8").write(page)
+    print(f"wrote {root}/index.html with {len(plugins)} plugins")
 
 
 TEMPLATE = """<!doctype html>
@@ -151,14 +223,16 @@ code { font: 13px/1.4 ui-monospace, Consolas, monospace; background: #faf6ee; bo
 <h1>LV2 plugins</h1>
 <p class="lede">Builds for MOD devices, MOD Desktop, Zynthian and desktop LV2 hosts.
 Every archive holds one plugin folder (<code>Name.lv2</code>): extract it, then copy that folder.</p>
+<p class="lede"><a href="deploy/">Install on a MOD unit straight from the browser</a>: connect it over USB, pick a plugin, and it is ready to use, no reboot.</p>
 <div class="grid">
 @CARDS@
 </div>
-<section class="install">
+<section class="install" id="install">
 <h2>Installing</h2>
 <dl>
 <dt>MOD Dwarf, Duo, Duo X</dt>
-<dd>Download the archive for your unit and extract it. With the unit connected over USB, copy the folder
+<dd>The quickest way is the <a href="deploy/">browser installer</a> (Chrome or Edge). To do it by hand instead,
+download the archive for your unit and extract it. With the unit connected over USB, copy the folder
 (password <code>mod</code>), then reboot the unit:<br>
 <code>scp -O -r Name.lv2 root@192.168.51.1:/root/.lv2/</code><br>
 Remove an older copy first (<code>ssh root@192.168.51.1 rm -rf /root/.lv2/Name.lv2</code>) so no stale files remain.

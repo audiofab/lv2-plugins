@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install on a MOD unit</title>
+<!--
+  Installs a plugin on a MOD Dwarf, Duo X or Duo over USB, from the browser.
+
+  The unit's web server (mod-ui) has an installer at POST /sdk/install that takes
+  a multipart field "package" holding the BASE64 of a .tar.gz whose root is the
+  Name.lv2 folder. It replaces any older copy and loads the new one: no reboot.
+
+  How the browser is allowed to reach it:
+  - This page is https and the unit is http://192.168.51.1. Chrome and Edge
+    (Local Network Access, 142+) let a secure page make that request once the
+    user allows "local network access" for the site; the request also says
+    targetAddressSpace: "local". Firefox and Safari block it as mixed content.
+  - mod-ui sends CORS headers only to plain-http pages and mod.audio, so this
+    page cannot read the reply. Requests go out as no-cors: we learn that the
+    unit answered (the reply comes after the install has run), not whether the
+    install succeeded. The page says so rather than claiming success.
+  - A multipart POST is a CORS "simple" request: no preflight is involved.
+
+  @MANIFEST@ is filled in by tools/build_site.py from the newest releases.
+-->
+<style>
+@font-face { font-family: Fraunces; src: url(../fonts/Fraunces-Wordmark.ttf); font-weight: 500; }
+@font-face { font-family: "IBM Plex Sans Condensed"; src: url(../fonts/IBMPlexSansCondensed-Medium.ttf); font-weight: 400 500; }
+@font-face { font-family: "IBM Plex Sans Condensed"; src: url(../fonts/IBMPlexSansCondensed-SemiBold.ttf); font-weight: 600; }
+:root { --ink:#1f1b16; --muted:#4b443a; --line:#c9bea6; --face:#f3ede1; --ground:#e7dfcf; --shelf:#dcd2bf;
+        --ok:#2f7d4f; --bad:#a3261b; --wait:#b7791f; --link:#1e5c8a; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--ground); color:var(--ink); font:15px/1.55 "IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif; }
+main { max-width: 1160px; margin: 0 auto; padding: 36px 20px 64px; }
+a { color: var(--link); font-weight: 600; } a:hover { color: #123d5e; }
+.back { font-size: 13px; text-decoration: none; }
+h1 { font: 500 40px/1.1 Fraunces, Georgia, serif; margin: 10px 0 8px; }
+h2 { font: 500 24px/1.1 Fraunces, Georgia, serif; margin: 0 0 10px; }
+.lede { color: var(--muted); max-width: 680px; margin: 0 0 24px; }
+.card { background: var(--face); border:1px solid var(--line); border-radius: 8px; padding: 18px 22px; }
+code { font: 13px/1.4 ui-monospace, Consolas, monospace; background: #faf6ee; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+
+/* connection bar */
+.unit { display:flex; flex-wrap:wrap; align-items:center; gap: 14px 22px; }
+.field { display:flex; align-items:center; gap: 10px; }
+.label { font-weight:600; font-size:12px; letter-spacing:2px; text-transform:uppercase; color:var(--muted); }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius: 6px; overflow:hidden; background:#faf6ee; }
+.seg input { position:absolute; opacity:0; pointer-events:none; }
+.seg label { padding: 6px 14px; cursor:pointer; font-weight:600; border-left:1px solid var(--line); }
+.seg label:first-of-type { border-left:0; }
+.seg input:checked + label { background: var(--ink); color: var(--face); }
+.seg input:focus-visible + label { outline: 2px solid var(--link); outline-offset: -2px; }
+input[type=text] { font: inherit; width: 150px; padding: 5px 9px; border:1px solid var(--line); border-radius: 6px; background:#faf6ee; color: var(--ink); }
+input[type=text][aria-invalid=true] { border-color: var(--bad); }
+button { font: 600 14px/1 "IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif; letter-spacing: .5px;
+         border: 0; border-radius: 6px; padding: 9px 16px; cursor: pointer; background: var(--ink); color: var(--face); }
+button:hover:not(:disabled) { filter: brightness(1.25); }
+button:disabled { opacity: .45; cursor: default; }
+button.quiet { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.conn { display:flex; align-items:center; gap: 8px; color: var(--muted); }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: #b3a993; flex: none; }
+.dot.wait { background: var(--wait); animation: pulse 1s ease-in-out infinite; }
+.dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(47,125,79,.18); }
+.dot.bad { background: var(--bad); }
+@keyframes pulse { 50% { opacity: .35; } }
+.hint { color: var(--muted); font-size: 13.5px; margin: 12px 0 0; flex-basis: 100%; }
+.banner { margin: 14px 0 0; padding: 12px 16px; border-radius: 8px; border:1px solid #d9a99f; background:#f6e4df; color:#5c1d14; }
+
+/* the shelf of pedals */
+.shelf { margin: 26px 0 0; padding: 34px 26px 0; border-radius: 10px 10px 0 0;
+         background: linear-gradient(#e2d9c7, var(--shelf)); border:1px solid var(--line); border-bottom: 0;
+         display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-end; gap: 30px 34px; }
+.lip { height: 16px; border-radius: 0 0 6px 6px; background: linear-gradient(#b9ad95, #a39780); border:1px solid #9a8e77; border-top:0; margin-bottom: 28px; }
+.pedal { margin:0; width: 236px; display:flex; flex-direction:column; align-items:center; --accent: var(--ink); }
+.pedal img { display:block; width: 100%; height:auto; filter: drop-shadow(0 12px 12px rgba(40,30,15,.30)); transition: transform .18s ease; }
+.pedal:hover img { transform: translateY(-4px); }
+.pedal .noface { width:100%; aspect-ratio: 340/560; border-radius: 12px; background: var(--face); border:1px solid var(--line);
+                 display:flex; align-items:center; justify-content:center; font: 500 28px Fraunces, Georgia, serif; }
+.pedal figcaption { text-align:center; margin: 14px 0 8px; line-height: 1.25; }
+.pname { font: 500 21px/1.1 Fraunces, Georgia, serif; }
+.pver { font-weight: 600; color: var(--muted); margin-left: 6px; }
+.pkind { display:block; font-weight:600; font-size:11px; letter-spacing:2px; text-transform:uppercase; color: var(--accent); margin-top: 3px; }
+.pedal button { background: var(--accent); min-width: 170px; }
+.pstat { height: 3.2em; overflow: hidden; margin: 8px 0 14px; font-size: 13px; color: var(--muted); text-align:center; max-width: 236px; }
+.pstat.ok { color: var(--ok); } .pstat.bad { color: var(--bad); }
+#p-mirabilis { --accent:#6e3d8f; } #p-filigree { --accent:#1e6b66; } #p-loom { --accent:#a33c17; } #p-easyspin { --accent:#4b443a; }
+
+/* lower panels */
+.panels { display:grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.drop { display: block; cursor: pointer; margin-top: 12px; border: 2px dashed var(--line); border-radius: 8px; padding: 18px; text-align:center; color: var(--muted); }
+.drop.over { border-color: var(--link); background: #eef3f6; }
+.drop input { display:none; }
+#own-stat { min-height: 1.5em; margin: 10px 0 0; font-size: 13.5px; color: var(--muted); }
+#own-stat.ok { color: var(--ok); } #own-stat.bad { color: var(--bad); }
+ol.log { list-style:none; margin: 0; padding: 0; max-height: 220px; overflow:auto; font: 12.5px/1.5 ui-monospace, Consolas, monospace; color: var(--muted); }
+ol.log li { padding: 2px 0; border-top: 1px solid #e4dccb; }
+ol.log li:first-child { border-top: 0; }
+ol.log .t { color: #8b8170; margin-right: 8px; }
+ol.log .bad { color: var(--bad); } ol.log .ok { color: var(--ok); }
+.notes { margin-top: 20px; }
+.notes dt { font-weight: 600; margin-top: 10px; }
+.notes dd { margin: 2px 0 0; color: var(--muted); }
+@media (max-width: 760px) { .panels { grid-template-columns: 1fr; } .pedal { width: 200px; } }
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="../">&larr; All downloads</a>
+<h1>Install on a MOD unit</h1>
+<p class="lede">Connect your MOD Dwarf, Duo X or Duo to this computer over USB, then pick a plugin.
+It installs over whatever version is already there, and you can use it straight away, without a reboot.</p>
+
+<section class="card unit" aria-label="Your unit">
+  <div class="field">
+    <span class="label" id="unit-label">Unit</span>
+    <div class="seg" role="radiogroup" aria-labelledby="unit-label">
+      <input type="radio" name="unit" id="u-moddwarf" value="moddwarf"><label for="u-moddwarf">Dwarf</label>
+      <input type="radio" name="unit" id="u-modduox" value="modduox"><label for="u-modduox">Duo X</label>
+      <input type="radio" name="unit" id="u-modduo" value="modduo"><label for="u-modduo">Duo</label>
+    </div>
+  </div>
+  <div class="field">
+    <label class="label" for="host">Address</label>
+    <input type="text" id="host" spellcheck="false" autocomplete="off" inputmode="url">
+  </div>
+  <button id="connect" class="quiet">Check connection</button>
+  <div class="conn" role="status" aria-live="polite"><span class="dot" id="dot"></span><span id="conn-text">Not checked yet</span></div>
+  <p class="hint">The first time, Chrome asks whether this site may <b>access devices on your local network</b>: choose Allow.
+  The unit always answers at <code>192.168.51.1</code> over USB; change the address only if yours is reachable some other way.</p>
+</section>
+<div class="banner" id="unsupported" hidden>
+  This browser can't reach the unit from a secure page. Use <b>Chrome or Edge, version 142 or newer</b>.
+  Firefox and Safari block it. The <a href="../#install">manual install steps</a> work everywhere.
+</div>
+
+<div class="shelf" id="shelf"></div>
+<div class="lip"></div>
+
+<div class="panels">
+  <section class="card">
+    <h2>Install your own build</h2>
+    <p class="lede" style="margin:0">A bundle archive for your unit (<code>.tar.gz</code>, with the <code>Name.lv2</code> folder at its root), for example a test build.</p>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".tar.gz,.tgz,application/gzip">
+      Drop an archive here, or <a href="#" id="pick">choose a file</a>.
+    </label>
+    <div id="own-stat" role="status" aria-live="polite"></div>
+  </section>
+  <section class="card">
+    <h2>Activity</h2>
+    <ol class="log" id="log" aria-live="polite"></ol>
+  </section>
+</div>
+
+<section class="card notes">
+  <h2>Good to know</h2>
+  <dl>
+    <dt>Updating a plugin that is on the current pedalboard</dt>
+    <dd>The unit will not replace a plugin while it is in use. Load a pedalboard without it first,
+    install, then switch back. If the old version is still showing after an install, this is almost always why.</dd>
+    <dt>Why "sent" and not "installed"</dt>
+    <dd>The unit's web server only shares its replies with its own pages, so this page can tell that the unit
+    received the package and finished with it, but not whether it accepted it. To confirm, open the
+    <a id="ui-link" href="http://192.168.51.1/" target="_blank" rel="noopener">unit's web interface</a> and look in the plugin list.</dd>
+    <dt>Pick the right unit</dt>
+    <dd>Each unit gets a build tuned for its processor. Dwarf and Duo X builds are close cousins, but a Duo build will not run on the others, nor the reverse.</dd>
+  </dl>
+</section>
+</main>
+
+<script>
+"use strict";
+const MANIFEST = @MANIFEST@;
+const UNITS = { moddwarf: "Dwarf", modduox: "Duo X", modduo: "Duo" };
+const DEFAULT_HOST = "192.168.51.1";
+const HOST_RE = /^[A-Za-z0-9.-]+(:\d{1,5})?$/;
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  unit: localStorage.getItem("unit") in UNITS ? localStorage.getItem("unit") : "moddwarf",
+  host: HOST_RE.test(localStorage.getItem("host") || "") ? localStorage.getItem("host") : DEFAULT_HOST,
+  busy: false,
+};
+const supported = typeof Request === "function" && "targetAddressSpace" in Request.prototype;
+
+function log(msg, cls) {
+  const li = document.createElement("li");
+  const t = document.createElement("span");
+  t.className = "t";
+  t.textContent = new Date().toLocaleTimeString();
+  const m = document.createElement("span");
+  if (cls) m.className = cls;
+  m.textContent = msg;
+  li.append(t, m);
+  const ol = $("log");
+  ol.prepend(li);
+}
+
+const unitUrl = (path) => `http://${state.host}${path}`;
+const mb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+// Chrome's name for the permission changed during the rollout; try both.
+async function lnaState() {
+  for (const name of ["local-network-access", "local-network"]) {
+    try { return (await navigator.permissions.query({ name })).state; } catch (e) { /* unknown name */ }
+  }
+  return null;
+}
+
+async function unitRequest(path, init = {}, timeoutMs = 0) {
+  const ac = new AbortController();
+  const timer = timeoutMs ? setTimeout(() => ac.abort(), timeoutMs) : 0;
+  try {
+    // no-cors: the reply is opaque (see the comment at the top), but the
+    // promise only resolves once the unit has answered.
+    return await fetch(unitUrl(path), { ...init, mode: "no-cors", cache: "no-store", signal: ac.signal, targetAddressSpace: "local" });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function explainFailure(err) {
+  if (err && err.name === "AbortError") return `No answer from ${state.host}. Is the unit switched on, connected by USB and finished booting?`;
+  const perm = await lnaState();
+  if (perm === "denied") return "Chrome is blocking local network access for this site. Click the icon left of the address bar, then Site settings, and set Local network access to Allow. Then reload.";
+  if (!supported) return "This browser blocks the request. Use Chrome or Edge 142 or newer.";
+  return `Couldn't reach ${state.host}. Is the unit connected by USB and finished booting? Opening http://${state.host}/ in a new tab is a quick check.`;
+}
+
+function setConn(cls, text) {
+  $("dot").className = "dot" + (cls ? " " + cls : "");
+  $("conn-text").textContent = text;
+}
+
+async function checkConnection() {
+  if (state.busy) return false;
+  setConn("wait", `Looking for the unit at ${state.host}…`);
+  try {
+    await unitRequest("/ping", {}, 45000);
+    setConn("ok", `Unit found at ${state.host}`);
+    log(`Unit answered at ${state.host}`, "ok");
+    return true;
+  } catch (err) {
+    const why = await explainFailure(err);
+    setConn("bad", why);
+    log(`${why} (${err && err.message ? err.message : err})`, "bad");
+    return false;
+  }
+}
+
+function toBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",", 2)[1] || "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+// mod-ui decodes the field as base64 and writes it to a temp file named after
+// the part's filename, so the name must be a plain file name.
+async function sendPackage(blob, filename) {
+  const fd = new FormData();
+  fd.append("package", new Blob([await toBase64(blob)], { type: "application/octet-stream" }), filename.replace(/[^A-Za-z0-9._-]/g, "_"));
+  await unitRequest("/sdk/install", { method: "POST", body: fd });
+}
+
+function setBusy(on) {
+  state.busy = on;
+  document.querySelectorAll(".pedal button, #connect").forEach((b) => { b.disabled = on || (b.dataset.slug && !hasPkg(b.dataset.slug)); });
+}
+
+const hasPkg = (slug) => !!MANIFEST.plugins.find((p) => p.slug === slug).pkgs[state.unit];
+
+const DONE_NOTE = "If the old version is still there, it was probably on the loaded pedalboard: see below.";
+
+async function installPlugin(p, statEl) {
+  const pkg = p.pkgs[state.unit];
+  if (!pkg || state.busy) return;
+  setBusy(true);
+  statEl.className = "pstat";
+  const where = `the ${UNITS[state.unit]}`;
+  try {
+    statEl.textContent = `Fetching ${p.name} ${p.ver} (${mb(pkg.size)})…`;
+    const res = await fetch(`pkg/${encodeURIComponent(pkg.file)}`, { cache: "no-cache" });
+    if (!res.ok) throw new Error(`could not fetch ${pkg.file} from this site (${res.status})`);
+    const blob = await res.blob();
+    statEl.textContent = `Sending to ${where}…`;
+    log(`Sending ${pkg.file} to ${state.host}`);
+    try {
+      await sendPackage(blob, pkg.file);
+    } catch (err) {
+      const why = await explainFailure(err);
+      setConn("bad", why);
+      log(`${p.name}: ${why}`, "bad");
+      throw Object.assign(new Error("Couldn't reach the unit. Details under Activity below."), { logged: true });
+    }
+    setConn("ok", `Unit found at ${state.host}`);
+    statEl.className = "pstat ok";
+    statEl.textContent = `Sent: ${where} has finished with it. ${p.name} should now be in its plugin list.`;
+    log(`The ${UNITS[state.unit]} took ${pkg.file}. ${DONE_NOTE}`, "ok");
+  } catch (err) {
+    statEl.className = "pstat bad";
+    statEl.textContent = err.message || String(err);
+    if (!err.logged) log(`${p.name}: ${err.message || err}`, "bad");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function installFile(file) {
+  const stat = $("own-stat");
+  stat.className = "";
+  if (state.busy) return;
+  if (/\.zip$/i.test(file.name)) {
+    stat.className = "bad";
+    stat.textContent = "That's a .zip. The unit takes the .tar.gz archive of the same build.";
+    return;
+  }
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (head[0] !== 0x1f || head[1] !== 0x8b) {
+    stat.className = "bad";
+    stat.textContent = `${file.name} isn't a gzip archive (.tar.gz).`;
+    return;
+  }
+  setBusy(true);
+  try {
+    stat.textContent = `Sending ${file.name} (${mb(file.size)}) to the ${UNITS[state.unit]}…`;
+    log(`Sending ${file.name} to ${state.host}`);
+    await sendPackage(file, file.name);
+    setConn("ok", `Unit found at ${state.host}`);
+    stat.className = "ok";
+    stat.textContent = `Sent: the unit has finished with ${file.name}. Check its plugin list.`;
+    log(`The unit took ${file.name}. ${DONE_NOTE}`, "ok");
+  } catch (err) {
+    const why = await explainFailure(err);
+    setConn("bad", why);
+    stat.className = "bad";
+    stat.textContent = why;
+    log(`${file.name}: ${why}`, "bad");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function renderShelf() {
+  const shelf = $("shelf");
+  if (!MANIFEST.plugins.length) {
+    shelf.textContent = "Nothing published yet.";
+    return;
+  }
+  for (const p of MANIFEST.plugins) {
+    const fig = document.createElement("figure");
+    fig.className = "pedal";
+    fig.id = `p-${p.slug}`;
+    let face;
+    if (p.img) {
+      face = document.createElement("img");
+      face.src = p.img;
+      face.width = p.w;
+      face.height = p.h;
+      face.alt = `${p.name} pedal face`;
+      face.loading = "lazy";
+    } else {
+      face = document.createElement("div");
+      face.className = "noface";
+      face.textContent = p.name;
+    }
+    const cap = document.createElement("figcaption");
+    cap.innerHTML = `<span class="pname"></span><span class="pver"></span><span class="pkind"></span>`;
+    cap.querySelector(".pname").textContent = p.name;
+    cap.querySelector(".pver").textContent = p.ver;
+    cap.querySelector(".pkind").textContent = p.kind;
+    const btn = document.createElement("button");
+    btn.dataset.slug = p.slug;
+    const stat = document.createElement("div");
+    stat.className = "pstat";
+    stat.setAttribute("role", "status");
+    stat.setAttribute("aria-live", "polite");
+    btn.addEventListener("click", () => installPlugin(p, stat));
+    fig.append(face, cap, btn, stat);
+    shelf.append(fig);
+  }
+}
+
+function refreshButtons() {
+  document.querySelectorAll(".pedal button").forEach((b) => {
+    const ok = hasPkg(b.dataset.slug);
+    b.textContent = ok ? `Install on ${UNITS[state.unit]}` : `No ${UNITS[state.unit]} build`;
+    b.disabled = state.busy || !ok;
+  });
+}
+
+function init() {
+  if (!supported) $("unsupported").hidden = false;
+  renderShelf();
+
+  $(`u-${state.unit}`).checked = true;
+  document.querySelectorAll('input[name="unit"]').forEach((r) => r.addEventListener("change", () => {
+    state.unit = r.value;
+    localStorage.setItem("unit", state.unit);
+    refreshButtons();
+  }));
+
+  const host = $("host");
+  host.value = state.host;
+  const uiLink = () => { $("ui-link").href = `http://${state.host}/`; };
+  uiLink();
+  host.addEventListener("change", () => {
+    const v = host.value.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "") || DEFAULT_HOST;
+    const ok = HOST_RE.test(v);
+    host.setAttribute("aria-invalid", String(!ok));
+    if (!ok) return;
+    host.value = state.host = v;
+    localStorage.setItem("host", v);
+    uiLink();
+    setConn("", "Not checked yet");
+  });
+
+  $("connect").addEventListener("click", checkConnection);
+  refreshButtons();
+
+  const drop = $("drop"), file = $("file");
+  $("pick").addEventListener("click", (e) => { e.preventDefault(); file.click(); });
+  file.addEventListener("change", () => { if (file.files[0]) installFile(file.files[0]); file.value = ""; });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    if (e.dataTransfer.files[0]) installFile(e.dataTransfer.files[0]);
+  });
+
+  const brand = navigator.userAgentData && navigator.userAgentData.brands
+    ? navigator.userAgentData.brands.filter((b) => !/Not.A.Brand|Chromium/i.test(b.brand)).map((b) => `${b.brand} ${b.version}`).join(", ")
+    : navigator.userAgent;
+  log(`Ready. ${MANIFEST.plugins.length} plugins. Browser: ${brand || "unknown"}; local network requests ${supported ? "supported" : "NOT supported"}.`);
+}
+init();
+</script>
+</body>
+</html>
