@@ -1,6 +1,6 @@
 # LV2 plugins: downloads
 
-Builds of Mirabilis, Filigree, Loom and Easy Spin for MOD devices (Dwarf, Duo, Duo X),
+Builds of Mirabilis, Filigree and Easy Spin for MOD devices (Dwarf, Duo, Duo X),
 MOD Desktop, Zynthian and desktop LV2 hosts.
 
 **Download page: https://audiofab.github.io/lv2-plugins/** · or browse the

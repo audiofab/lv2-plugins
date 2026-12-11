@@ -30,9 +30,6 @@ PLUGINS = [
     ("filigree", "Filigree", "Resonant ambience",
      "Stereo ambience from struck and resonating bodies: springs and plates, bells, bowls, chimes and cymbals, "
      "and a shimmer that blooms the harder you play."),
-    ("loom", "Loom", "Polyphonic guitar synth",
-     "A polyphonic synth from an ordinary guitar pickup: every note gets its own oscillator, filter and envelope. "
-     "Raw waveform outputs, and MIDI out (notes or MPE) to play other synths."),
     ("easyspin", "Easy Spin", "FV-1 effects",
      "Runs any Spin Semiconductor FV-1 program as a realtime effect, with the Easy Spin effect library as presets."),
 ]
@@ -85,7 +82,7 @@ def main(src, out):
     os.makedirs(out, exist_ok=True)
     faces = build_deploy(latest, out)
 
-    windows_note = {"mirabilis", "filigree", "loom"}  # one Windows build serves desktop hosts and MOD Desktop
+    windows_note = {"mirabilis", "filigree"}  # one Windows build serves desktop hosts and MOD Desktop
     cards = []
     for slug, name, kind, blurb, ver, r, files, older_rel in latest:
         rows = []
@@ -222,7 +219,7 @@ a.go { font-size: 13px; margin-left: 6px; }
 h2 { font: 500 28px/1.1 Fraunces, Georgia, serif; margin:0; }
 .ver { font-weight:600; color:var(--muted); }
 .kind { font-weight:600; font-size:12px; letter-spacing:2px; text-transform:uppercase; color:#6e3d8f; margin-top:2px; }
-#filigree .kind { color:#1e6b66; } #loom .kind { color:#a33c17; } #easyspin .kind { color:#4b443a; }
+#filigree .kind { color:#1e6b66; } #easyspin .kind { color:#4b443a; }
 .blurb { color: var(--muted); margin: 10px 0 14px; }
 table { width:100%; border-collapse: collapse; }
 th, td { text-align:left; padding: 6px 0; border-top: 1px solid var(--line); vertical-align: baseline; }

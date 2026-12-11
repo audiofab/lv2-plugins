@@ -2,7 +2,7 @@
 # Releases are created by each plugin's own (private) build workflow when a
 # v<version> tag is pushed there; this repository holds binaries only.
 #
-# A release event runs on the release's tag (e.g. loom-v0.9.2), and the
+# A release event runs on the release's tag (e.g. mirabilis-v0.2.7), and the
 # github-pages environment only accepts deploys from main. So a release event
 # does not deploy itself: it re-dispatches this workflow on main, which lists
 # every release and redeploys the whole page.
