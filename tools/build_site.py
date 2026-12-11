@@ -68,10 +68,8 @@ def main(src, out):
         m = re.match(r"^([a-z0-9]+)-v(\d+\.\d+\.\d+)$", r["tag_name"])
         if m:
             by_slug.setdefault(m.group(1), []).append((m.group(2), r))
-    windows_note = {"mirabilis", "filigree", "loom"}  # one Windows build serves desktop hosts and MOD Desktop
 
-    cards = []
-    latest = []
+    latest = []  # (slug, name, kind, blurb, ver, release, files, older releases)
     for slug, name, kind, blurb in PLUGINS:
         rel = sorted(by_slug.get(slug, []), key=lambda x: vkey(x[0]), reverse=True)
         if not rel:
@@ -82,6 +80,14 @@ def main(src, out):
             m = ASSET.match(a["name"])
             if m:
                 files.setdefault(m.group("plat"), {})[m.group("ext")] = a
+        latest.append((slug, name, kind, blurb, ver, r, files, rel[1:8]))
+
+    os.makedirs(out, exist_ok=True)
+    faces = build_deploy(latest, out)
+
+    windows_note = {"mirabilis", "filigree", "loom"}  # one Windows build serves desktop hosts and MOD Desktop
+    cards = []
+    for slug, name, kind, blurb, ver, r, files, older_rel in latest:
         rows = []
         for plat, label, note in PLATFORMS:
             if plat not in files:
@@ -94,21 +100,29 @@ def main(src, out):
                 for e in ("zip", "tar.gz") if e in f)
             note_html = f' <span class="note">{note}</span>' if note else ""
             rows.append(f"<tr><th scope=\"row\">{label}{note_html}</th><td>{links}</td></tr>")
-        latest.append((slug, name, kind, ver, files))
-        older = ", ".join(f'<a href="{html.escape(o["html_url"])}">{v}</a>' for v, o in rel[1:8])
+        older = ", ".join(f'<a href="{html.escape(o["html_url"])}">{v}</a>' for v, o in older_rel)
         older_html = f'<p class="older">Earlier: {older}</p>' if older else ""
         date = r.get("published_at", "")[:10]
-        cards.append(f"""<section class="card" id="{slug}">
+        face_html = ""
+        if slug in faces:
+            src_, w, h = faces[slug]
+            face_html = (f'<a class="face" href="deploy/#p-{slug}" title="Install {name} on a MOD unit">'
+                         f'<img src="{src_}" width="{w}" height="{h}" alt="{name} pedal face" loading="lazy"></a>')
+        deploy_html = (f'<a class="go" href="deploy/#p-{slug}">Install on a MOD unit from the browser &rarr;</a>'
+                       if slug in faces else "")
+        cards.append(f"""<section class="card{' has-face' if face_html else ''}" id="{slug}">
+  {face_html}
+  <div class="body">
   <div class="head"><h2>{name}</h2><span class="ver">{ver}</span></div>
   <div class="kind">{kind}</div>
   <p class="blurb">{html.escape(blurb)}</p>
   <table>{''.join(rows)}</table>
-  <p class="date">Released {date}</p>{older_html}
+  <p class="date">Released {date}. {deploy_html}</p>{older_html}
+  </div>
 </section>""")
 
     body = "\n".join(cards) or '<p class="blurb">Nothing published yet.</p>'
     page = TEMPLATE.replace("@CARDS@", body)
-    os.makedirs(out, exist_ok=True)
     open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(page)
     open(os.path.join(out, ".nojekyll"), "w").close()
     fonts = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "fonts")
@@ -116,7 +130,6 @@ def main(src, out):
     for f in os.listdir(fonts):
         shutil.copy(os.path.join(fonts, f), os.path.join(out, "fonts", f))
     print(f"wrote {out}/index.html with {len(cards)} plugins")
-    build_deploy(latest, out)
 
 
 def download(url, dest):
@@ -149,11 +162,13 @@ def png_size(data):
 
 
 def build_deploy(latest, out):
+    """Copy the MOD archives in, write img/<slug>.png faces and deploy/index.html.
+    Returns {slug: (site-relative image path, width, height)} for the main page."""
     root = os.path.join(out, "deploy")
-    for d in ("pkg", "img"):
-        os.makedirs(os.path.join(root, d), exist_ok=True)
-    plugins = []
-    for slug, name, kind, ver, files in latest:
+    os.makedirs(os.path.join(root, "pkg"), exist_ok=True)
+    os.makedirs(os.path.join(out, "img"), exist_ok=True)
+    plugins, faces = [], {}
+    for slug, name, kind, _blurb, ver, _r, files, _older in latest:
         pkgs = {}
         for unit in MOD_UNITS:
             a = files.get(unit, {}).get("tar.gz")
@@ -166,9 +181,10 @@ def build_deploy(latest, out):
         for unit in MOD_UNITS:
             face = unit in pkgs and face_from_tar(os.path.join(root, "pkg", pkgs[unit]["file"]))
             if face:
-                open(os.path.join(root, "img", f"{slug}.png"), "wb").write(face)
-                entry["img"] = f"img/{slug}.png"
-                entry["w"], entry["h"] = png_size(face)
+                open(os.path.join(out, "img", f"{slug}.png"), "wb").write(face)
+                w, h = png_size(face)
+                faces[slug] = (f"img/{slug}.png", w, h)
+                entry.update(img=f"../img/{slug}.png", w=w, h=h)
                 break
         plugins.append(entry)
     tpl = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "deploy.html")
@@ -176,6 +192,7 @@ def build_deploy(latest, out):
     page = open(tpl, encoding="utf-8").read().replace("@MANIFEST@", manifest)
     open(os.path.join(root, "index.html"), "w", encoding="utf-8").write(page)
     print(f"wrote {root}/index.html with {len(plugins)} plugins")
+    return faces
 
 
 TEMPLATE = """<!doctype html>
@@ -194,8 +211,13 @@ body { margin:0; background:var(--ground); color:var(--ink); font:15px/1.55 "IBM
 main { max-width: 980px; margin: 0 auto; padding: 48px 20px 64px; }
 h1 { font: 500 40px/1.1 Fraunces, Georgia, serif; margin: 0 0 8px; }
 .lede { color: var(--muted); max-width: 640px; margin: 0 0 32px; }
-.grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); gap: 20px; }
-.card { background: var(--face); border:1px solid var(--line); border-radius: 8px; padding: 20px 22px; }
+.grid { display:grid; grid-template-columns: 1fr; gap: 22px; }
+.card { background: var(--face); border:1px solid var(--line); border-radius: 8px; padding: 22px 26px; }
+.card.has-face { display:grid; grid-template-columns: 196px 1fr; gap: 30px; align-items: start; }
+.face { display:block; padding: 4px 0 8px; }
+.face img { display:block; width:100%; height:auto; filter: drop-shadow(0 10px 10px rgba(40,30,15,.28)); transition: transform .18s ease; }
+.face:hover img { transform: translateY(-3px); }
+a.go { font-size: 13px; margin-left: 6px; }
 .head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
 h2 { font: 500 28px/1.1 Fraunces, Georgia, serif; margin:0; }
 .ver { font-weight:600; color:var(--muted); }
@@ -215,7 +237,7 @@ td a { margin-left: 10px; }
 .install dt { font-weight: 600; margin-top: 12px; }
 .install dd { margin: 2px 0 0; color: var(--muted); }
 code { font: 13px/1.4 ui-monospace, Consolas, monospace; background: #faf6ee; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
-@media (max-width: 520px) { .grid { grid-template-columns: 1fr; } td { white-space: normal; } }
+@media (max-width: 640px) { .card.has-face { grid-template-columns: 1fr; } .face { width: 180px; margin: 0 auto; } td { white-space: normal; } }
 </style>
 </head>
 <body>

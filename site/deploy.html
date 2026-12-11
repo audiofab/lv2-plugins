@@ -395,6 +395,10 @@ function refreshButtons() {
 function init() {
   if (!supported) $("unsupported").hidden = false;
   renderShelf();
+  // The download page links here as deploy/#p-<slug>; the shelf is built by
+  // script, so the browser's own jump to the fragment would find nothing.
+  const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (target) target.scrollIntoView({ block: "center" });
 
   $(`u-${state.unit}`).checked = true;
   document.querySelectorAll('input[name="unit"]').forEach((r) => r.addEventListener("change", () => {
