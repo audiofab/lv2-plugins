@@ -1,12 +1,12 @@
 # LV2 plugins: downloads
 
-Builds of Mirabilis, Filigree and Easy Spin for MOD devices (Dwarf, Duo, Duo X),
+Builds of Mirabilis and Filigree for MOD devices (Dwarf, Duo, Duo X),
 MOD Desktop, Zynthian and desktop LV2 hosts.
 
-**Download page: https://audiofab.github.io/lv2-plugins/** · or browse the
-[releases](https://github.com/audiofab/lv2-plugins/releases) directly.
+**Download page: https://markmelvin.github.io/lv2-plugins/** · or browse the
+[releases](https://github.com/markmelvin/lv2-plugins/releases) directly.
 
-**Install on a MOD unit from the browser: https://audiofab.github.io/lv2-plugins/deploy/**
+**Install on a MOD unit from the browser: https://markmelvin.github.io/lv2-plugins/deploy/**
 (Chrome or Edge 142+, unit connected over USB, no reboot needed).
 
 Each archive holds one plugin folder (`Name.lv2`). Extract it and copy that folder:

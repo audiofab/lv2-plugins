@@ -30,8 +30,6 @@ PLUGINS = [
     ("filigree", "Filigree", "Resonant ambience",
      "Stereo ambience from struck and resonating bodies: springs and plates, bells, bowls, chimes and cymbals, "
      "and a shimmer that blooms the harder you play."),
-    ("easyspin", "Easy Spin", "FV-1 effects",
-     "Runs any Spin Semiconductor FV-1 program as a realtime effect, with the Easy Spin effect library as presets."),
 ]
 
 PLATFORMS = [  # (asset platform, label, note)
@@ -219,7 +217,7 @@ a.go { font-size: 13px; margin-left: 6px; }
 h2 { font: 500 28px/1.1 Fraunces, Georgia, serif; margin:0; }
 .ver { font-weight:600; color:var(--muted); }
 .kind { font-weight:600; font-size:12px; letter-spacing:2px; text-transform:uppercase; color:#6e3d8f; margin-top:2px; }
-#filigree .kind { color:#1e6b66; } #easyspin .kind { color:#4b443a; }
+#filigree .kind { color:#1e6b66; }
 .blurb { color: var(--muted); margin: 10px 0 14px; }
 table { width:100%; border-collapse: collapse; }
 th, td { text-align:left; padding: 6px 0; border-top: 1px solid var(--line); vertical-align: baseline; }
